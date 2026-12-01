@@ -124,8 +124,26 @@ alter table public.profiles add column if not exists approval_reason text;
 alter table public.profiles add column if not exists approval_decided_by uuid references public.profiles(id);
 alter table public.profiles add column if not exists approval_decided_at timestamptz;
 
--- Realtime for the new tables
-alter publication supabase_realtime add table public.conversations;
-alter publication supabase_realtime add table public.messages;
-alter publication supabase_realtime add table public.daily_schedules;
-alter publication supabase_realtime add table public.scientific_references;
+-- Data API grants: RLS policies alone do not expose a table through
+-- PostgREST. Without these grants the Data API returns 42501
+-- (permission denied) even for signed-in users. RLS still decides
+-- which rows each role may see or change.
+grant select, insert, update, delete on public.daily_schedules       to authenticated;
+grant select, insert, update, delete on public.weekly_schedules      to authenticated;
+grant select, insert, update, delete on public.scientific_references to authenticated;
+grant select, insert, update, delete on public.conversations         to authenticated;
+grant select, insert, update, delete on public.messages              to authenticated;
+
+-- Realtime for the new tables (idempotent: safe to re-run)
+do $$
+declare t text;
+begin
+  foreach t in array array['conversations','messages','daily_schedules','scientific_references'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
